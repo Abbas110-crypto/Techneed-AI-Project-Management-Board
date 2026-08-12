@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { RunnableLambda } from "@langchain/core/runnables";
 import type { Board, Card, Employee, Label, List } from "@/types/project";
 
 type AgentPayload = {
@@ -53,45 +54,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ action: defaultAction });
   }
 
-  const apiKey = process.env.OLLAMA_API_KEY;
-  const baseUrl = (process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, "");
-  const preferredModel = process.env.OLLAMA_MODEL || "gpt-oss:20b";
-  const isLocalOllama = baseUrl.includes("localhost") || baseUrl.includes("127.0.0.1");
-
-  if (!apiKey && !isLocalOllama) {
-    return NextResponse.json(
-      { error: "OLLAMA_API_KEY is not configured for hosted Ollama." },
-      { status: 503 }
-    );
-  }
-
   const availableCardIds = new Set((payload.cards ?? []).map((card) => card.id));
   const availableListIds = new Set((payload.lists ?? []).map((list) => list.id));
   const availableLabelIds = new Set((payload.labels ?? []).map((label) => label.id));
+  const agentPayload = {
+    command,
+    currentUser: payload.user,
+    activeBoard: payload.board,
+    selectedCardId: payload.selectedCardId,
+    lists: payload.lists ?? [],
+    labels: payload.labels ?? [],
+    cards: payload.cards ?? []
+  };
 
   try {
-    const response = await requestOllamaAction({
-      baseUrl,
-      apiKey,
-      models: uniqueModels([preferredModel, "gpt-oss:20b", "gpt-oss:120b"]),
-      payload: {
-        command,
-        currentUser: payload.user,
-        activeBoard: payload.board,
-        selectedCardId: payload.selectedCardId,
-        lists: payload.lists ?? [],
-        labels: payload.labels ?? [],
-        cards: payload.cards ?? []
-      }
-    });
-
-    if (!response.ok) {
-      return NextResponse.json(
-        { error: response.error || "Ollama agent request failed." },
-        { status: 502 }
-      );
-    }
-
+    const response = await requestAgentModelAction(agentPayload);
     const parsed = parseAgentAction(response.content);
     const guarded = guardAgentAction(parsed, {
       availableCardIds,
@@ -101,12 +78,49 @@ export async function POST(request: NextRequest) {
     });
 
     return NextResponse.json({ action: guarded, model: response.model });
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "AI agent request failed.";
     return NextResponse.json(
-      { error: "Unable to reach Ollama. Check OLLAMA_BASE_URL, model name, and network access." },
+      { error: message },
       { status: 503 }
     );
   }
+}
+
+async function requestAgentModelAction(payload: Record<string, unknown>) {
+  const apiKey = process.env.OLLAMA_API_KEY;
+  const baseUrl = (process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, "");
+  const preferredModel = process.env.OLLAMA_MODEL || "gpt-oss:20b";
+  const isLocalOllama = isLocalOllamaUrl(baseUrl);
+
+  if (!apiKey && !isLocalOllama) {
+    throw new Error("OLLAMA_API_KEY is not configured for hosted Ollama.");
+  }
+
+  const ollamaAgent = RunnableLambda.from(async (input: Record<string, unknown>) => {
+    const response = await requestOllamaAction({
+      baseUrl,
+      apiKey,
+      models: uniqueModels([preferredModel, "gpt-oss:20b", "gpt-oss:120b"]),
+      payload: input
+    });
+
+    if (!response.ok) {
+      throw new Error(response.error || "Ollama agent model request failed.");
+    }
+
+    return response;
+  }).withConfig({
+      runName: "Techneed card agent",
+      tags: ["techneed-dashboard", "card-agent"],
+      metadata: {
+        provider: "ollama",
+        model: preferredModel,
+        source: "techneed-dashboard"
+      }
+    });
+
+  return ollamaAgent.invoke(payload);
 }
 
 async function requestOllamaAction({
@@ -166,6 +180,11 @@ async function requestOllamaAction({
   return { ok: false, error: lastError };
 }
 
+function isLocalOllamaUrl(value?: string) {
+  const baseUrl = value || "http://localhost:11434";
+  return baseUrl.includes("localhost") || baseUrl.includes("127.0.0.1");
+}
+
 function uniqueModels(models: string[]) {
   return Array.from(new Set(models.filter(Boolean)));
 }
@@ -173,7 +192,9 @@ function uniqueModels(models: string[]) {
 function buildSystemPrompt() {
   return [
     "You are Techneed AI, a project management agent inside a Trello-style dashboard.",
-    "Understand natural language and return one card action as strict JSON only.",
+    "Understand natural language, Roman Urdu, and English. Always answer the user in reply.",
+    "Return one card action as strict JSON only.",
+    "If the user asks a general question, status question, count question, or asks what you can do, return action none and answer directly in reply using the provided board data.",
     "Use only ids from the provided cards/lists/labels. Never invent targetCardId, targetListId, or labelIds.",
     "If the user says current, selected, this card, or open card, use selectedCardId when available.",
     "Allowed actions: create, update, move, comment, delete, none.",
@@ -185,6 +206,7 @@ function buildSystemPrompt() {
     "Example: 'Dashboard screen wireframes mai completed comment krdo or review m daaldo' means action move, targetListId Review, comment completed.",
     "For delete: choose targetCardId only when the request clearly asks to delete/remove a card.",
     "Deletion is owner-only. If currentUser.role is not owner, return action none and explain that only owner can delete.",
+    "If no safe action is possible, action must be none and reply must still helpfully explain what is missing.",
     "Return JSON with exactly these keys: action, reply, targetCardId, targetListId, title, description, comment, appendDescription, priority, dueDate, labelIds."
   ].join("\n");
 }

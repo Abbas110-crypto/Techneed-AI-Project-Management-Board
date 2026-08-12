@@ -1079,6 +1079,32 @@ svg {
   justify-content: flex-end;
 }
 
+.list-density-control {
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 760;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px 0 10px;
+}
+
+.list-density-control select {
+  appearance: none;
+  background: rgba(245, 242, 249, 0.92);
+  border: 1px solid rgba(210, 203, 222, 0.9);
+  border-radius: 7px;
+  color: var(--ink);
+  font: inherit;
+  min-height: 28px;
+  min-width: 46px;
+  padding: 0 8px;
+}
+
 .view-tabs {
   background: rgba(245, 242, 249, 0.86);
   border: 1px solid var(--line);
@@ -1109,7 +1135,7 @@ svg {
 .kanban-board {
   display: grid;
   gap: 12px;
-  grid-auto-columns: 292px;
+  grid-auto-columns: var(--list-width, 248px);
   grid-auto-flow: column;
   flex: 1;
   min-height: 0;
@@ -1129,7 +1155,7 @@ svg {
   height: 100%;
   max-height: 100%;
   min-height: 180px;
-  min-width: 292px;
+  min-width: var(--list-width, 248px);
   overflow: hidden;
   padding: 8px;
   position: relative;
@@ -1224,8 +1250,8 @@ svg {
   box-shadow: 0 1px 1px rgba(9, 8, 13, 0.08), 0 8px 22px rgba(45, 21, 82, 0.08);
   display: grid;
   gap: 0;
-  grid-template-rows: 156px auto;
-  min-height: 286px;
+  grid-template-rows: 116px auto;
+  min-height: 216px;
   overflow: hidden;
   padding: 0;
   transition:
@@ -1263,14 +1289,14 @@ svg {
 
 .task-card-content {
   display: grid;
-  gap: 8px;
+  gap: 7px;
   grid-template-rows: auto auto 1fr;
-  min-height: 132px;
-  padding: 10px;
+  min-height: 100px;
+  padding: 9px;
 }
 
 .task-card h3 {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 760;
   line-height: 1.35;
   margin: 0;
@@ -1280,8 +1306,8 @@ svg {
 .task-card p {
   color: var(--muted);
   display: -webkit-box;
-  font-size: 12.5px;
-  line-height: 1.42;
+  font-size: 12px;
+  line-height: 1.38;
   margin: 0;
   overflow: hidden;
   -webkit-box-orient: vertical;

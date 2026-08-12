@@ -63,6 +63,7 @@ type EmployeeForm = {
 };
 
 type ActiveSection = "dashboard" | "analytics" | "access" | "team" | "settings";
+type ListsPerView = 4 | 5 | 6;
 type AgentMessage = {
   id: string;
   role: "assistant" | "user";
@@ -443,6 +444,12 @@ const viewTabs: Array<{ id: ViewMode; label: string; icon: typeof LayoutDashboar
   { id: "workload", label: "Workload", icon: Gauge }
 ];
 
+const listWidthByView: Record<ListsPerView, string> = {
+  4: "292px",
+  5: "248px",
+  6: "220px"
+};
+
 const coverOptions = [
   { id: "web-development", name: "Web development", value: 'url("/covers/web-development.png")' },
   { id: "designing", name: "Designing", value: 'url("/covers/design-digital.jpg")' },
@@ -558,6 +565,7 @@ export function Dashboard() {
   const [activeSection, setActiveSection] = useState<ActiveSection>("dashboard");
   const [activeBoardId, setActiveBoardId] = useState(seedBoards[0].id);
   const [view, setView] = useState<ViewMode>("board");
+  const [listsPerView, setListsPerView] = useState<ListsPerView>(5);
   const [query, setQuery] = useState("");
   const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -1352,6 +1360,60 @@ export function Dashboard() {
     );
   }
 
+  function answerBoardQuestion(command: string): Omit<AgentMessage, "id" | "role"> {
+    const normalized = normalizeAgentText(command);
+    const listSummary = boardLists
+      .map((list) => `${list.title}: ${cardsForList(list.id).length}`)
+      .join(", ");
+    const memberSummary = boardMembers.map((member) => `${member.fullName} (${sentenceCase(member.role)})`).join(", ");
+    const urgentSummary = boardCards
+      .filter((card) => card.priority === "urgent")
+      .slice(0, 4)
+      .map((card) => card.title)
+      .join(", ");
+
+    if (/\b(help|what can you do|kya kar|kia kar|capabilit|commands?)\b/.test(normalized)) {
+      return {
+        body:
+          "I can create cards, move cards between lists, add comments, update title/content/priority/due date, answer board status questions, and owner can delete cards through me."
+      };
+    }
+
+    if (/\b(member|team|employee|staff|kon|kaun)\b/.test(normalized)) {
+      return {
+        body: memberSummary
+          ? `${activeBoard.name} members: ${memberSummary}.`
+          : `${activeBoard.name} has no members assigned yet.`
+      };
+    }
+
+    if (/\b(urgent|blocker|risk|late|overdue)\b/.test(normalized)) {
+      return {
+        body: urgentSummary
+          ? `Urgent cards on ${activeBoard.name}: ${urgentSummary}.`
+          : `${activeBoard.name} has no urgent blockers right now.`
+      };
+    }
+
+    if (/\b(due|deadline|next|schedule|kab|date)\b/.test(normalized)) {
+      return {
+        body: nextDueCard
+          ? `Next due card is "${nextDueCard.title}" on ${formatDate(nextDueCard.dueDate)}.`
+          : `${activeBoard.name} has no upcoming due cards.`
+      };
+    }
+
+    if (/\b(count|kitn|cards?|tasks?|lists?|tables?|status|summary|report|progress|complete)\b/.test(normalized)) {
+      return {
+        body: `${activeBoard.name} status: ${boardCards.length} cards across ${boardLists.length} lists, ${boardMembers.length} members, ${completionRate}% complete. Lists: ${listSummary}.`
+      };
+    }
+
+    return {
+      body: `${activeBoard.name} has ${boardCards.length} cards across ${boardLists.length} lists. Ask me for status, due cards, urgent work, members, or tell me what card to create/update/move.`
+    };
+  }
+
   function applyAgentAction(action: AgentAction, command: string): Omit<AgentMessage, "id" | "role"> {
     if (action.action === "delete") {
       if (currentUser.role !== "owner") {
@@ -1489,7 +1551,7 @@ export function Dashboard() {
     };
   }
 
-  async function requestAgentAction(command: string, timeoutMs = 1200) {
+  async function requestAgentAction(command: string, timeoutMs = 6500) {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
@@ -1558,13 +1620,6 @@ export function Dashboard() {
     setAgentMessages((current) => [...current, userMessage].slice(-18));
     setAgentDraft("");
 
-    if (canHandleAgentCommandLocally(command)) {
-      const reply = runFallbackAgentCommand(command);
-      const assistantMessage: AgentMessage = { id: `agent-instant-${crypto.randomUUID()}`, role: "assistant", ...reply };
-      setAgentMessages((current) => [...current, assistantMessage].slice(-18));
-      return;
-    }
-
     setAgentThinking(true);
 
     try {
@@ -1574,11 +1629,12 @@ export function Dashboard() {
       setAgentMessages((current) => [...current, assistantMessage].slice(-18));
     } catch {
       const reply = runFallbackAgentCommand(command);
+      const safeReply = reply.tone === "warning" && !canHandleAgentCommandLocally(command) ? answerBoardQuestion(command) : reply;
       const assistantMessage: AgentMessage = {
         id: `agent-fallback-${crypto.randomUUID()}`,
         role: "assistant",
-        body: reply.body,
-        tone: reply.tone
+        body: safeReply.body,
+        tone: safeReply.tone
       };
       setAgentMessages((current) => [...current, assistantMessage].slice(-18));
     } finally {
@@ -2082,6 +2138,22 @@ export function Dashboard() {
             </div>
 
             <div className="board-controls">
+              {view === "board" && (
+                <label className="list-density-control">
+                  Lists
+                  <select
+                    aria-label="Lists visible on screen"
+                    onChange={(event) => setListsPerView(Number(event.target.value) as ListsPerView)}
+                    value={listsPerView}
+                  >
+                    {[4, 5, 6].map((count) => (
+                      <option key={count} value={count}>
+                        {count}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="view-tabs" aria-label="View selector">
                 {viewTabs.map((tab) => {
                   const Icon = tab.icon;
@@ -2113,7 +2185,11 @@ export function Dashboard() {
 
   function renderBoardView() {
     return (
-      <div className="kanban-board" aria-label="Kanban board">
+      <div
+        className="kanban-board"
+        aria-label="Kanban board"
+        style={{ "--list-width": listWidthByView[listsPerView] } as CSSProperties}
+      >
         {boardLists.map((list) => {
           const listCards = cardsForList(list.id);
           const overLimit = list.limit ? listCards.length > list.limit : false;

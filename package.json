@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@langchain/core": "^1.2.5",
     "@supabase/supabase-js": "^2.52.0",
     "date-fns": "^4.1.0",
     "lucide-react": "^0.468.0",
